@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  connect-mcp:
+    build: .
+    container_name: connect-mcp
+    ports:
+      - "8000:8000"
+    environment:
+      - JWT_SECRET=your_production_jwt_secret_here
+      - JWT_EXPIRATION_HOURS=24
+      - USE_REDIS=true
+      - REDIS_URL=redis://redis:6379/0
+      - LOG_LEVEL=INFO
+      - ENABLE_CORS=true
+      - ALLOWED_ORIGINS=["http://localhost:3000"]
+    depends_on:
+      - redis
+    volumes:
+      - ./logs:/app/logs
+    restart: unless-stopped
+    networks:
+      - connect-mcp-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: connect-mcp-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+    networks:
+      - connect-mcp-network
+
+volumes:
+  redis_data:
+
+networks:
+  connect-mcp-network:
+    driver: bridge

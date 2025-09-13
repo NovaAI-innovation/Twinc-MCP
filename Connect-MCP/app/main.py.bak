@@ -1,0 +1,91 @@
+from fastapi import FastAPI, HTTPException, Depends, Request
+from pydantic import BaseModel
+from typing import Optional
+from web3 import Web3
+import os
+import jwt
+import time
+
+app = FastAPI(title="Connect-MCP", description="Procedural blockchain connection via Web3 wallet.")
+
+# In-memory nonce store for demo (replace with persistent store in production)
+NONCE_STORE = {}
+JWT_SECRET = os.environ.get("JWT_SECRET", "dev_secret")
+JWT_ALGO = "HS256"
+JWT_EXP = 60 * 60  # 1 hour
+
+class ConnectRequest(BaseModel):
+    address: str
+
+class VerifyRequest(BaseModel):
+    address: str
+    signature: str
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+@app.get("/")
+def read_root():
+    """Root endpoint for health check."""
+    return {"message": "Welcome to Connect-MCP. Use this service to connect your Web3 wallet."}
+
+@app.post("/connect", summary="Initiate wallet connection", response_model=dict)
+def connect_wallet(req: ConnectRequest):
+    """
+    Initiate wallet connection. Returns a nonce for the user to sign with their wallet.
+    """
+    address = Web3.to_checksum_address(req.address)
+    nonce = Web3.keccak(text=f"{address}-{time.time()}").hex()
+    NONCE_STORE[address] = nonce
+    return {"address": address, "nonce": nonce}
+
+@app.post("/verify", summary="Verify signature and issue JWT", response_model=TokenResponse)
+def verify_signature(req: VerifyRequest):
+    """
+    Verify the signed nonce and issue a JWT session token.
+    """
+    address = Web3.to_checksum_address(req.address)
+    nonce = NONCE_STORE.get(address)
+    if not nonce:
+        raise HTTPException(status_code=400, detail="No nonce found for address. Initiate /connect first.")
+    # Recover address from signature
+    try:
+        recovered = Web3().eth.account.recover_message(
+            encode_defunct(text=nonce),
+            signature=req.signature
+        )
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid signature.")
+    if recovered.lower() != address.lower():
+        raise HTTPException(status_code=401, detail="Signature does not match address.")
+    # Issue JWT
+    payload = {
+        "sub": address,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + JWT_EXP
+    }
+    token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
+    # Remove nonce after use
+    NONCE_STORE.pop(address, None)
+    return TokenResponse(access_token=token, expires_in=JWT_EXP)
+
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from eth_account.messages import encode_defunct
+
+security = HTTPBearer()
+
+def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    try:
+        payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGO])
+        return payload["sub"]
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token.")
+
+@app.get("/me", summary="Get wallet/session info", response_model=dict)
+def get_me(address: str = Depends(get_current_user)):
+    """
+    Return the wallet address and session info for the current user.
+    """
+    return {"address": address}

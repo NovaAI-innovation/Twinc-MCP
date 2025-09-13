@@ -1,0 +1,7 @@
+from fastapi import APIRouter
+
+router = APIRouter()
+
+@router.get("/", summary="List all positions")
+async def list_positions():
+    return []

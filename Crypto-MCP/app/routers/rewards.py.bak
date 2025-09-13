@@ -1,0 +1,7 @@
+from fastapi import APIRouter
+
+router = APIRouter()
+
+@router.get("/", summary="List claimable rewards")
+async def list_rewards():
+    return []

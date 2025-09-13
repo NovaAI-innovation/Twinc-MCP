@@ -1,0 +1,7 @@
+from fastapi import APIRouter
+
+router = APIRouter()
+
+@router.get("/", summary="Get portfolio PnL")
+async def get_pnl():
+    return {"pnl": 0}
